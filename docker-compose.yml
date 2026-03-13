@@ -1,0 +1,44 @@
+version: "3.9"
+
+# ambiente de desenvolvimento local
+# isso sobe um PostgreSQL já configurado com um banco de exemplo
+#
+# uso:
+#   docker compose up -d postgres
+#   # aguarda uns segundos o postgres subir...
+#   make setup-user    (ou psql manualmente)
+#   make setup
+#   make run
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: dbmonitor-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # inicializa o banco com dados de exemplo na primeira vez
+      - ./scripts/docker-init.sql:/docker-entrypoint-initdb.d/01_init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # opcional: monitor rodando como container também
+  # monitor:
+  #   build: .
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #   env_file: .env
+  #   volumes:
+  #     - ./logs:/app/logs
+
+volumes:
+  postgres_data:

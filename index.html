@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DB Monitor — PostgreSQL Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0d1117; --surface: #161b22; --surface2: #1c2230;
+      --border: #30363d; --border2: #21262d; --text: #e6edf3; --muted: #7d8590;
+      --accent: #58a6ff; --green: #3fb950; --yellow: #d29922; --red: #f85149; --purple: #bc8cff;
+      --mono: 'IBM Plex Mono', monospace; --sans: 'IBM Plex Sans', sans-serif;
+    }
+    body { background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 14px; min-height: 100vh; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 14px 32px; border-bottom: 1px solid var(--border2);
+      background: var(--surface); position: sticky; top: 0; z-index: 10;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 16px; }
+    .logo { font-family: var(--mono); font-size: 15px; font-weight: 500; letter-spacing: -0.3px; }
+    .logo span { color: var(--accent); }
+    .db-badge { font-family: var(--mono); font-size: 11px; color: var(--muted); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 3px 8px; }
+    .status-pill { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--green); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); animation: pulse 2s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+    .topbar-right { display: flex; align-items: center; gap: 20px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+    .main { padding: 28px 32px; max-width: 1400px; margin: 0 auto; }
+    .section-label { font-family: var(--mono); font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--muted); margin-bottom: 14px; }
+    .metrics-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 12px; margin-bottom: 32px; }
+    .metric-card { background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; padding: 18px 20px; position: relative; overflow: hidden; }
+    .metric-card::before { content:''; position:absolute; top:0; left:0; right:0; height:2px; }
+    .metric-card.ok::before  { background: var(--green); }
+    .metric-card.warn::before{ background: var(--yellow); }
+    .metric-card.crit::before{ background: var(--red); }
+    .metric-card.info::before{ background: var(--accent); }
+    .metric-label { font-size: 11px; color: var(--muted); margin-bottom: 10px; font-family: var(--mono); }
+    .metric-value { font-family: var(--mono); font-size: 32px; font-weight: 500; line-height: 1; margin-bottom: 8px; }
+    .metric-card.ok   .metric-value { color: var(--green); }
+    .metric-card.warn .metric-value { color: var(--yellow); }
+    .metric-card.crit .metric-value { color: var(--red); }
+    .metric-card.info .metric-value { color: var(--accent); }
+    .metric-sub { font-size: 11px; color: var(--muted); }
+    .charts-row { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; margin-bottom: 32px; }
+    .chart-card { background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; padding: 20px; }
+    .chart-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+    .chart-title { font-size: 13px; font-weight: 500; }
+    .chart-legend { display: flex; gap: 14px; font-size: 11px; color: var(--muted); font-family: var(--mono); }
+    .legend-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+    .bottom-row { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+    .table-card { background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; overflow: hidden; }
+    .table-card-header { padding: 16px 20px 14px; border-bottom: 1px solid var(--border2); display: flex; align-items: center; justify-content: space-between; }
+    .table-card-title { font-size: 13px; font-weight: 500; }
+    .badge { font-family: var(--mono); font-size: 10px; padding: 2px 7px; border-radius: 3px; border: 1px solid; }
+    .badge-red  { color: var(--red);    border-color: #f8514930; background: #f8514910; }
+    .badge-green{ color: var(--green);  border-color: #3fb95030; background: #3fb95010; }
+    .badge-blue { color: var(--accent); border-color: #58a6ff30; background: #58a6ff10; }
+    .badge-gray { color: var(--muted);  border-color: var(--border); background: transparent; }
+    table { width: 100%; border-collapse: collapse; }
+    th { font-size: 10px; font-family: var(--mono); letter-spacing: .8px; text-transform: uppercase; color: var(--muted); padding: 10px 20px; text-align: left; border-bottom: 1px solid var(--border2); font-weight: 400; }
+    td { padding: 11px 20px; font-size: 12px; border-bottom: 1px solid var(--border2); vertical-align: middle; font-family: var(--mono); }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: var(--surface2); }
+    .query-preview { color: var(--muted); max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+    .dur-bad  { color: var(--red); }
+    .dur-warn { color: var(--yellow); }
+    .dur-ok   { color: var(--green); }
+    .alerts-panel { background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; overflow: hidden; }
+    .alert-item { padding: 13px 20px; border-bottom: 1px solid var(--border2); display: flex; gap: 12px; align-items: flex-start; }
+    .alert-item:last-child { border-bottom: none; }
+    .alert-icon { width: 20px; height: 20px; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 11px; flex-shrink: 0; margin-top: 1px; }
+    .alert-icon.crit { background: #f8514918; color: var(--red); }
+    .alert-icon.warn { background: #d2992218; color: var(--yellow); }
+    .alert-icon.ok   { background: #3fb95018; color: var(--green); }
+    .alert-msg  { font-size: 12px; color: var(--text); margin-bottom: 3px; }
+    .alert-meta { font-size: 10px; color: var(--muted); font-family: var(--mono); }
+    .bar-track { flex: 1; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+    .bar-fill  { height: 100%; border-radius: 2px; background: var(--accent); }
+    .footer { text-align: center; padding: 28px 32px; font-family: var(--mono); font-size: 11px; color: var(--muted); border-top: 1px solid var(--border2); margin-top: 32px; }
+    .footer a { color: var(--accent); text-decoration: none; }
+    @media(max-width:900px){
+      .metrics-grid{grid-template-columns:repeat(2,1fr)}
+      .charts-row,.bottom-row{grid-template-columns:1fr}
+      .main{padding:20px 16px}
+    }
+  </style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-left">
+    <div class="logo">db<span>monitor</span></div>
+    <div class="db-badge">postgres @ localhost:5432/app_dev</div>
+    <div class="status-pill"><span class="dot"></span>connected</div>
+  </div>
+  <div class="topbar-right">
+    <span>uptime <strong style="color:var(--text)">14d 06h</strong></span>
+    <span>pg <strong style="color:var(--text)">16.2</strong></span>
+    <span id="tick">--:--:--</span>
+  </div>
+</header>
+
+<main class="main">
+
+  <div class="section-label">snapshot — agora</div>
+  <div class="metrics-grid">
+    <div class="metric-card ok">
+      <div class="metric-label">conexoes ativas</div>
+      <div class="metric-value" id="m-conn">23</div>
+      <div class="metric-sub">max configurado: 100</div>
+    </div>
+    <div class="metric-card ok">
+      <div class="metric-label">cache hit ratio</div>
+      <div class="metric-value" id="m-cache">98.4<span style="font-size:16px">%</span></div>
+      <div class="metric-sub">minimo aceitavel: 95%</div>
+    </div>
+    <div class="metric-card warn">
+      <div class="metric-label">slow queries ativas</div>
+      <div class="metric-value" id="m-slow">3</div>
+      <div class="metric-sub">threshold: 2.0s</div>
+    </div>
+    <div class="metric-card info">
+      <div class="metric-label">tamanho total do banco</div>
+      <div class="metric-value">4.2<span style="font-size:16px">GB</span></div>
+      <div class="metric-sub">crescimento: +12MB/dia</div>
+    </div>
+  </div>
+
+  <div class="charts-row">
+    <div class="chart-card">
+      <div class="chart-header">
+        <span class="chart-title">conexoes — ultimas 2 horas</span>
+        <div class="chart-legend">
+          <span><span class="legend-dot" style="background:#58a6ff"></span>ativas</span>
+          <span><span class="legend-dot" style="background:#3fb950"></span>idle</span>
+          <span><span class="legend-dot" style="background:#f85149"></span>aguardando lock</span>
+        </div>
+      </div>
+      <div style="position:relative;height:220px"><canvas id="connChart"></canvas></div>
+    </div>
+    <div class="chart-card">
+      <div class="chart-header">
+        <span class="chart-title">cache hit — 24h</span>
+        <div class="chart-legend">
+          <span><span class="legend-dot" style="background:#bc8cff"></span>hit ratio</span>
+        </div>
+      </div>
+      <div style="position:relative;height:220px"><canvas id="cacheChart"></canvas></div>
+    </div>
+  </div>
+
+  <div class="bottom-row">
+    <div class="table-card">
+      <div class="table-card-header">
+        <span class="table-card-title">slow queries — hoje</span>
+        <span class="badge badge-red">3 ativas</span>
+      </div>
+      <table>
+        <thead>
+          <tr><th>duracao</th><th>usuario</th><th>estado</th><th>query</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="dur-bad">18.4s</td><td>app_user</td>
+            <td><span class="badge badge-red">active</span></td>
+            <td class="query-preview">SELECT o.*, c.name FROM orders o JOIN customers c ON...</td>
+          </tr>
+          <tr>
+            <td class="dur-warn">6.1s</td><td>app_user</td>
+            <td><span class="badge badge-gray">idle in txn</span></td>
+            <td class="query-preview">UPDATE products SET stock = stock - 1 WHERE id = ANY($1)</td>
+          </tr>
+          <tr>
+            <td class="dur-warn">3.8s</td><td>analytics</td>
+            <td><span class="badge badge-red">active</span></td>
+            <td class="query-preview">SELECT date_trunc('day', created_at), COUNT(*) FROM...</td>
+          </tr>
+          <tr>
+            <td class="dur-ok">2.3s</td><td>app_user</td>
+            <td><span class="badge badge-green">active</span></td>
+            <td class="query-preview">SELECT * FROM order_items WHERE order_id = $1</td>
+          </tr>
+          <tr>
+            <td class="dur-ok">2.1s</td><td>admin</td>
+            <td><span class="badge badge-green">active</span></td>
+            <td class="query-preview">VACUUM ANALYZE app.orders</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:16px">
+      <div class="chart-card">
+        <div class="chart-header" style="margin-bottom:14px">
+          <span class="chart-title">maiores tabelas</span>
+          <span class="badge badge-blue">top 5</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px" id="table-sizes"></div>
+      </div>
+
+      <div class="alerts-panel">
+        <div class="table-card-header">
+          <span class="table-card-title">alertas recentes</span>
+          <span class="badge badge-gray">ultimas 12h</span>
+        </div>
+        <div class="alert-item">
+          <div class="alert-icon crit">!</div>
+          <div>
+            <div class="alert-msg">Query rodando ha 18.4s (pid 3847)</div>
+            <div class="alert-meta">very_slow_query &middot; ha 2 min</div>
+          </div>
+        </div>
+        <div class="alert-item">
+          <div class="alert-icon warn">!</div>
+          <div>
+            <div class="alert-msg">3 queries aguardando lock</div>
+            <div class="alert-meta">queries_waiting_lock &middot; ha 8 min</div>
+          </div>
+        </div>
+        <div class="alert-item">
+          <div class="alert-icon warn">!</div>
+          <div>
+            <div class="alert-msg">Cache hit caiu para 93.2% em app_dev</div>
+            <div class="alert-meta">low_cache_hit &middot; ha 1h 12min &mdash; resolvido</div>
+          </div>
+        </div>
+        <div class="alert-item">
+          <div class="alert-icon ok">✓</div>
+          <div>
+            <div class="alert-msg">Conexoes voltaram ao normal (era 84)</div>
+            <div class="alert-meta">high_connections &middot; ha 3h &mdash; resolvido</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</main>
+
+<footer class="footer">
+  database monitoring system &mdash;
+  <a href="https://github.com/seu-usuario/database-monitoring-system">github.com/seu-usuario/database-monitoring-system</a>
+  &mdash; PostgreSQL &middot; Python &middot; SQL
+</footer>
+
+<script>
+  function tick() {
+    const d = new Date(), p = n => String(n).padStart(2,'0');
+    document.getElementById('tick').textContent = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+  tick(); setInterval(tick, 1000);
+
+  function rand(base, delta) { return Math.round((base + (Math.random()-.5)*delta*2)*10)/10; }
+
+  setInterval(function() {
+    const conn = Math.round(rand(23, 4));
+    document.getElementById('m-conn').textContent = conn;
+    const cache = Math.min(99.9, Math.max(94, rand(98.4, 1.2)));
+    document.getElementById('m-cache').innerHTML = cache.toFixed(1) + '<span style="font-size:16px">%</span>';
+    const slow = Math.max(0, Math.round(rand(3, 1.5)));
+    document.getElementById('m-slow').textContent = slow;
+  }, 5000);
+
+  function genConnSeries() {
+    const labels = [], active = [], idle = [], waiting = [], now = new Date();
+    for (let i = 23; i >= 0; i--) {
+      const t = new Date(now - i*5*60*1000);
+      labels.push(`${String(t.getHours()).padStart(2,'0')}:${String(t.getMinutes()).padStart(2,'0')}`);
+      const a = Math.max(5, Math.round(20 + Math.sin(i*.4)*8 + (Math.random()-.5)*4));
+      active.push(a);
+      idle.push(Math.max(2, Math.round(a*.4 + (Math.random()-.5)*3)));
+      waiting.push(Math.max(0, Math.round((Math.random()>.8 ? 3 : 0) + Math.random())));
+    }
+    return { labels, active, idle, waiting };
+  }
+  const cs = genConnSeries();
+  new Chart(document.getElementById('connChart'), {
+    type: 'line',
+    data: { labels: cs.labels, datasets: [
+      { label:'ativas',     data: cs.active,  borderColor:'#58a6ff', backgroundColor:'#58a6ff18', fill:true,  tension:.4, pointRadius:0, borderWidth:1.5 },
+      { label:'idle',       data: cs.idle,    borderColor:'#3fb950', backgroundColor:'transparent', fill:false, tension:.4, pointRadius:0, borderWidth:1.5 },
+      { label:'aguardando', data: cs.waiting, borderColor:'#f85149', backgroundColor:'#f8514920', fill:true,  tension:.3, pointRadius:0, borderWidth:1.5 }
+    ]},
+    options: {
+      responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{ display:false }},
+      scales:{
+        x:{ ticks:{ color:'#7d8590', font:{family:'IBM Plex Mono',size:10}, maxTicksLimit:8 }, grid:{ color:'#21262d' }},
+        y:{ min:0, ticks:{ color:'#7d8590', font:{family:'IBM Plex Mono',size:10}, stepSize:10 }, grid:{ color:'#21262d' }}
+      }
+    }
+  });
+
+  function genCacheSeries() {
+    const labels = [], vals = [], now = new Date();
+    for (let i = 47; i >= 0; i--) {
+      const t = new Date(now - i*30*60*1000);
+      labels.push(`${String(t.getHours()).padStart(2,'0')}h`);
+      vals.push(Math.round(Math.min(99.9, Math.max(92, 98 + Math.sin(i*.2)*1.5 + (Math.random()-.5)*1.5))*10)/10);
+    }
+    return { labels, vals };
+  }
+  const ch = genCacheSeries();
+  new Chart(document.getElementById('cacheChart'), {
+    type: 'line',
+    data: { labels: ch.labels, datasets: [{ data: ch.vals, borderColor:'#bc8cff', backgroundColor:'#bc8cff15', fill:true, tension:.4, pointRadius:0, borderWidth:1.5 }]},
+    options: {
+      responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{ display:false }},
+      scales:{
+        x:{ ticks:{ color:'#7d8590', font:{family:'IBM Plex Mono',size:10}, maxTicksLimit:8 }, grid:{ color:'#21262d' }},
+        y:{ min:90, max:100, ticks:{ color:'#7d8590', font:{family:'IBM Plex Mono',size:10}, callback: v => v+'%' }, grid:{ color:'#21262d' }}
+      }
+    }
+  });
+
+  [
+    { name:'app.order_items', mb:1840, pct:100 },
+    { name:'app.orders',      mb:920,  pct:50  },
+    { name:'app.audit_log',   mb:680,  pct:37  },
+    { name:'app.customers',   mb:240,  pct:13  },
+    { name:'app.products',    mb:95,   pct:5   },
+  ].forEach(function(t) {
+    const lbl = t.mb >= 1000 ? (t.mb/1024).toFixed(1)+' GB' : t.mb+' MB';
+    document.getElementById('table-sizes').innerHTML += `
+      <div>
+        <div style="display:flex;justify-content:space-between;margin-bottom:5px">
+          <span style="font-family:var(--mono);font-size:11px;color:var(--text)">${t.name}</span>
+          <span style="font-family:var(--mono);font-size:11px;color:var(--muted)">${lbl}</span>
+        </div>
+        <div class="bar-track"><div class="bar-fill" style="width:${t.pct}%"></div></div>
+      </div>`;
+  });
+</script>
+</body>
+</html>

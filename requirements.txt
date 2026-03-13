@@ -1,0 +1,12 @@
+psycopg2-binary==2.9.9
+python-dotenv==1.0.0
+APScheduler==3.10.4
+tabulate==0.9.0
+
+# pra mandar e-mail de alerta
+# (comentei porque nem sempre vai precisar, descomenta se for usar)
+# smtplib já vem na stdlib, mas se quiser algo mais robusto:
+# sendgrid==6.11.0
+
+# opcional: se quiser exportar métricas pro Prometheus
+# prometheus-client==0.19.0
